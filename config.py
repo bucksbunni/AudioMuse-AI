@@ -119,8 +119,10 @@ CLUSTER_ALGORITHM = os.environ.get("CLUSTER_ALGORITHM", "kmeans") # accepted dbs
 AI_MODEL_PROVIDER = os.environ.get("AI_MODEL_PROVIDER", "NONE").upper() # Accepted: OLLAMA, OPENAI, GEMINI, MISTRAL, NONE
 ENABLE_CLUSTERING_EMBEDDINGS = os.environ.get("ENABLE_CLUSTERING_EMBEDDINGS", "True").lower() == "true"
 
-# --- GPU Acceleration for Clustering (Optional, requires NVIDIA GPU and RAPIDS cuML) ---
+# --- GPU Acceleration for Clustering (Optional; supports NVIDIA via RAPIDS cuML and Intel via sklearnex) ---
 USE_GPU_CLUSTERING = os.environ.get("USE_GPU_CLUSTERING", "False").lower() == "true"
+# Backend preference for clustering GPU acceleration: AUTO (prefer NVIDIA, then Intel), NVIDIA, INTEL, NONE
+GPU_BACKEND = os.environ.get("GPU_BACKEND", "AUTO").upper()
 
 # --- DBSCAN Only Constants (Ranges for Evolutionary Approach) ---
 # Default ranges for DBSCAN parameters

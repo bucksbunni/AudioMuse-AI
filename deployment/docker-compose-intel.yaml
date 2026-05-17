@@ -1,0 +1,71 @@
+version: '3.8'
+
+# Intel GPU-enabled deployment (Arc / Xe iGPU)
+# Requirements on host:
+#  - Intel GPU driver (i915 / Arc), oneAPI Level Zero runtime (usually part of modern distros)
+#  - Podman or Docker with device passthrough of /dev/dri
+# Run: podman-compose -f deployment/docker-compose-intel.yaml up -d
+
+services:
+  audiomuse-worker:
+    image: audiomuse-ai-intel:latest
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: audiomusedb
+      POSTGRES_USER: audiomuse
+      POSTGRES_PASSWORD: audiomusepassword
+      REDIS_URL: redis://redis:6379/0
+      USE_GPU_CLUSTERING: "true"
+      GPU_BACKEND: "INTEL"
+      MEDIASERVER_TYPE: "jellyfin"
+      TEMP_DIR: "/app/temp_audio"
+    volumes:
+      - temp-worker:/app/temp_audio
+    devices:
+      - "/dev/dri:/dev/dri"
+    depends_on:
+      - postgres
+      - redis
+
+  audiomuse-flask:
+    image: audiomuse-ai-intel:latest
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: audiomusedb
+      POSTGRES_USER: audiomuse
+      POSTGRES_PASSWORD: audiomusepassword
+      REDIS_URL: redis://redis:6379/0
+      USE_GPU_CLUSTERING: "true"
+      GPU_BACKEND: "INTEL"
+      MEDIASERVER_TYPE: "jellyfin"
+      TEMP_DIR: "/app/temp_audio"
+    ports:
+      - "8000:8000"
+    volumes:
+      - temp-flask:/app/temp_audio
+    devices:
+      - "/dev/dri:/dev/dri"
+    depends_on:
+      - postgres
+      - redis
+
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: audiomuse
+      POSTGRES_PASSWORD: audiomusepassword
+      POSTGRES_DB: audiomusedb
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  temp-worker:
+  temp-flask:

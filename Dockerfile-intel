@@ -1,0 +1,62 @@
+# syntax=docker/dockerfile:1
+# AudioMuse-AI Dockerfile for Intel GPU (oneAPI/Level Zero acceleration via sklearnex)
+# Build: docker build -f Dockerfile-intel -t audiomuse-ai-intel .
+
+FROM ubuntu:24.04 AS base
+
+SHELL ["/bin/bash", "-lc"]
+
+ENV DEBIAN_FRONTEND=noninteractive TZ=UTC
+
+RUN set -eux; \
+    apt-get update && apt-get install -y --no-install-recommends \
+      python3 python3-pip python3-dev \
+      libfftw3-double3 libyaml-0-2 libsamplerate0 libsndfile1 libopenblas0 liblapack3 libgomp1 \
+      libpq5 postgresql-client \
+      ffmpeg wget curl supervisor procps git vim redis-tools \
+      tzdata && \
+    rm -rf /var/lib/apt/lists/* && \
+    rm -f /usr/lib/python3.*/EXTERNALLY-MANAGED
+
+# Copy uv for fast install
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+
+WORKDIR /app
+
+# Copy requirements
+COPY requirements/ /app/requirements/
+
+# Install Python deps (CPU common + Intel stack)
+RUN uv pip install --system --no-cache --index-strategy unsafe-best-match \
+      -r /app/requirements/common.txt \
+      -r /app/requirements/cpu.txt \
+      -r /app/requirements/intel.txt && \
+    python3 -c "import sklearnex, dpctl, dpnp; print('sklearnex/dpctl/dpnp OK')" && \
+    find /usr/local/lib/python3.12/dist-packages -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true && \
+    find /usr/local/lib/python3.12/dist-packages -type f \( -name "*.pyc" -o -name "*.pyo" \) -delete
+
+# Bundle HuggingFace cache and ONNX models as in main Dockerfile
+# Copy models from the models stage by reusing that stage via build-arg if desired; here we download quickly
+RUN mkdir -p /app/model
+
+# Minimal sanity: create dirs used at runtime
+ENV HF_HOME=/app/.cache/huggingface HF_HUB_DISABLE_XET=1 HF_XET_DISABLE=1 \
+    PYTHONUNBUFFERED=1 LANG=C.UTF-8 NUMBA_CACHE_DIR=/tmp/numba_cache
+
+# Copy app code
+COPY . /app
+
+# Copy supervisord and entrypoint if present
+COPY deployment/docker-entrypoint.sh /app/docker-entrypoint.sh
+COPY deployment/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
+RUN chmod +x /app/docker-entrypoint.sh
+
+# Expose Intel GPU device inside container at runtime via --device=/dev/dri
+# No extra packages for Level Zero are installed here; rely on host-provided drivers
+
+ENV PYTHONPATH=/usr/local/lib/python3/dist-packages:/app \
+    USE_GPU_CLUSTERING=true GPU_BACKEND=INTEL
+
+WORKDIR /workspace
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
+CMD []

@@ -16,13 +16,53 @@ from sklearn.mixture import GaussianMixture
 from sklearn.metrics import silhouette_score, davies_bouldin_score, calinski_harabasz_score
 from sklearn.neighbors import NearestNeighbors
 
-# GPU clustering support (optional)
+# GPU clustering support (optional) — NVIDIA (cuML) and Intel (sklearnex)
+# We defer heavy checks to their respective modules' availability functions.
+GPU_CLUSTERING_AVAILABLE = False
+SELECTED_BACKEND = None  # 'nvidia' | 'intel' | None
+get_clustering_model_backend = None
+get_pca_model_backend = None
+
 try:
-    from .clustering_gpu import get_clustering_model, get_pca_model
-    GPU_CLUSTERING_AVAILABLE = True
-except ImportError:
-    GPU_CLUSTERING_AVAILABLE = False
-    logger.debug("GPU clustering module not available, using CPU only")
+    from . import clustering_gpu as _nv_backend
+    _nv_available = _nv_backend.check_gpu_available()
+except Exception:
+    _nv_backend = None
+    _nv_available = False
+
+try:
+    from . import clustering_intel as _intel_backend
+    _intel_available = _intel_backend.check_intel_backend_available()
+except Exception:
+    _intel_backend = None
+    _intel_available = False
+
+# Decide which backend to use based on config and runtime availability
+from config import USE_GPU_CLUSTERING as _USE_GPU_CLUSTERING_FLAG, GPU_BACKEND as _GPU_BACKEND_PREF
+if _USE_GPU_CLUSTERING_FLAG:
+    pref = (_GPU_BACKEND_PREF or 'AUTO').upper()
+    if pref == 'NVIDIA' and _nv_available:
+        SELECTED_BACKEND = 'nvidia'
+    elif pref == 'INTEL' and _intel_available:
+        SELECTED_BACKEND = 'intel'
+    elif pref == 'AUTO':
+        if _nv_available:
+            SELECTED_BACKEND = 'nvidia'
+        elif _intel_available:
+            SELECTED_BACKEND = 'intel'
+
+    if SELECTED_BACKEND == 'nvidia' and _nv_backend is not None:
+        get_clustering_model_backend = _nv_backend.get_clustering_model
+        get_pca_model_backend = _nv_backend.get_pca_model
+        GPU_CLUSTERING_AVAILABLE = True
+        logger.info("Clustering backend selected: NVIDIA (RAPIDS cuML)")
+    elif SELECTED_BACKEND == 'intel' and _intel_backend is not None:
+        get_clustering_model_backend = _intel_backend.get_clustering_model
+        get_pca_model_backend = _intel_backend.get_pca_model
+        GPU_CLUSTERING_AVAILABLE = True
+        logger.info("Clustering backend selected: Intel (sklearnex oneDAL)")
+    else:
+        logger.info("No GPU clustering backend selected or available; using CPU")
 
 # RQ imports for safe result fetching
 from rq.job import Job
@@ -35,7 +75,8 @@ from config import (STRATIFIED_GENRES, OTHER_FEATURE_LABELS, MOOD_LABELS, MAX_DI
                     LN_MOOD_PURITY_EMBEDING_STATS, LN_OTHER_FEATURES_DIVERSITY_STATS,
                     LN_OTHER_FEATURES_PURITY_STATS,
                     OTHER_FEATURE_PREDOMINANCE_THRESHOLD_FOR_PURITY,
-                    USE_GPU_CLUSTERING)
+                    USE_GPU_CLUSTERING,
+                    GPU_BACKEND)
 from .commons import score_vector
 
 logger = logging.getLogger(__name__)
@@ -87,8 +128,8 @@ def _perform_single_clustering_iteration(
         pca_model, data_after_pca = None, data_to_cluster
         if params['pca_config']['enabled']:
             # Use GPU PCA if available and enabled
-            if USE_GPU_CLUSTERING and GPU_CLUSTERING_AVAILABLE:
-                pca_model = get_pca_model(n_components=params['pca_config']['components'], use_gpu=True)
+            if USE_GPU_CLUSTERING and GPU_CLUSTERING_AVAILABLE and get_pca_model_backend is not None:
+                pca_model = get_pca_model_backend(n_components=params['pca_config']['components'], use_gpu=True)
             else:
                 pca_model = PCA(n_components=params['pca_config']['components'])
 
@@ -280,9 +321,11 @@ def _apply_clustering_model(data, method_config, log_prefix, run_idx):
 
         if use_gpu:
             try:
-                model = get_clustering_model(method, params, use_gpu=True)
+                if get_clustering_model_backend is None:
+                    raise RuntimeError("No GPU backend factory available")
+                model = get_clustering_model_backend(method, params, use_gpu=True)
                 labels = model.fit_predict(data)
-                logger.debug(f"{log_prefix} Iteration {run_idx}: GPU clustering used for {method}")
+                logger.debug(f"{log_prefix} Iteration {run_idx}: GPU clustering used for {method} ({SELECTED_BACKEND})")
             except Exception as e:
                 logger.warning(f"{log_prefix} GPU clustering failed, falling back to CPU: {e}")
                 use_gpu = False

@@ -1,0 +1,8 @@
+# Intel GPU acceleration stack for scikit-learn via sklearnex/oneDAL/oneAPI
+# Note: scikit-learn 1.8.0 is in common.txt; sklearnex must be compatible
+scikit-learn-intelex==2025.0.1
+# dpctl provides SYCL device selection and runtime bindings
+# dpnp brings NumPy-like primitives on SYCL that sklearnex can leverage
+# Keep versions in sync with sklearnex release notes
+dpctl==0.17.2
+dpnp==0.15.2

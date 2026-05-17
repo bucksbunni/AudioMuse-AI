@@ -1,0 +1,4 @@
+# Minimal runtime libs if you choose to slim final image and prebuild wheels in libraries stage
+scikit-learn-intelex==2025.0.1
+dpctl==0.17.2
+dpnp==0.15.2
